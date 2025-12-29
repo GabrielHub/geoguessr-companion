@@ -96,6 +96,7 @@ export function GameSession({ apiKey }: GameSessionProps) {
         videoRef={screen.previewRef}
         isSharing={screen.isSharing}
         isCapturing={screen.isCapturing}
+        stream={screen.stream}
       />
 
       {/* Round Controls */}

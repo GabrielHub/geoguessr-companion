@@ -1,16 +1,27 @@
 'use client';
 
-import { useState, RefObject } from 'react';
+import { useState, RefObject, useEffect } from 'react';
 import { Monitor, ChevronDown, ChevronUp, MonitorOff } from 'lucide-react';
 
 interface ScreenPreviewProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   isSharing: boolean;
   isCapturing: boolean;
+  stream: MediaStream | null;
 }
 
-export function ScreenPreview({ videoRef, isSharing, isCapturing }: ScreenPreviewProps) {
+export function ScreenPreview({ videoRef, isSharing, isCapturing, stream }: ScreenPreviewProps) {
   const [isExpanded, setIsExpanded] = useState(true);
+
+  // Set video source when stream changes
+  useEffect(() => {
+    if (videoRef.current && stream) {
+      videoRef.current.srcObject = stream;
+      videoRef.current.play().catch(console.error);
+    } else if (videoRef.current && !stream) {
+      videoRef.current.srcObject = null;
+    }
+  }, [stream, videoRef]);
 
   return (
     <div className="w-full max-w-md mx-auto">
@@ -55,15 +66,16 @@ export function ScreenPreview({ videoRef, isSharing, isCapturing }: ScreenPrevie
         ${isExpanded ? 'max-h-96' : 'max-h-0 border-b-0'}
       `}>
         <div className="relative bg-black aspect-video">
-          {isSharing ? (
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="w-full h-full object-contain"
-            />
-          ) : (
+          {/* Always render video element, just hide when not sharing */}
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`w-full h-full object-contain ${isSharing ? 'block' : 'hidden'}`}
+          />
+          
+          {!isSharing && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-zinc-500">
               <MonitorOff className="w-8 h-8" />
               <p className="text-sm">No screen shared</p>
@@ -82,4 +94,3 @@ export function ScreenPreview({ videoRef, isSharing, isCapturing }: ScreenPrevie
     </div>
   );
 }
-

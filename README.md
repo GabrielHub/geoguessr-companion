@@ -1,36 +1,75 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# GeoGuessr Companion
 
-## Getting Started
+A party game tool where an AI teammate (Gigi) plays GeoGuessr alongside you against your friends. Gigi sees your screen, talks trash, and makes geography guesses via voice.
 
-First, run the development server:
+## Tech Stack
+
+- **Framework:** Next.js 16 (App Router)
+- **Runtime:** Bun
+- **Styling:** Tailwind CSS
+- **Icons:** Lucide React
+- **AI SDK:** [`@google/genai`](https://www.npmjs.com/package/@google/genai)
+- **Model:** `gemini-2.5-flash-native-audio-preview-12-2025` (Gemini Live API)
+
+## Prerequisites
+
+- [Bun](https://bun.sh/) installed
+- [Gemini API Key](https://aistudio.google.com/apikey) with access to Live API
+
+## Setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Running
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+# Development
+bun run dev
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+# Production
+bun run build && bun run start
+```
 
-## Learn More
+Open [http://localhost:3000](http://localhost:3000)
 
-To learn more about Next.js, take a look at the following resources:
+## How It Works
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. **Add API Key** - Click settings icon, paste your Gemini API key
+2. **Start Round** - Connects to Gemini Live API via SDK
+3. **Share Screen** - Select your GeoGuessr browser tab/window
+4. **Play** - Gigi sees your screen (1 frame/sec) and hears your mic, responds via audio
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Architecture
 
-## Deploy on Vercel
+```
+app/
+├── components/
+│   ├── GameSession.tsx     # Main orchestrator
+│   ├── StatusIndicator.tsx # Connection state UI
+│   ├── ScreenPreview.tsx   # Screen share preview
+│   └── RoundControls.tsx   # Start/End round buttons
+├── hooks/
+│   ├── useGeminiLive.ts    # @google/genai SDK integration
+│   ├── useScreenCapture.ts # getDisplayMedia + frame extraction
+│   └── useAudioIO.ts       # AudioWorklet mic + playback queue
+├── lib/
+│   └── audio-utils.ts      # PCM encoding + jitter buffer
+└── page.tsx                # Entry point + settings modal
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+public/
+└── audio-processor.js      # AudioWorklet for mic capture
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Audio
+
+- **Use headphones** to prevent echo feedback
+- Mic input: 16-bit PCM, 16kHz mono
+- AI output: 24kHz mono (handled by AudioPlaybackQueue with jitter buffering)
+
+## Notes
+
+- Localhost only — API key stored in localStorage
+- For production, use [ephemeral tokens](https://ai.google.dev/gemini-api/docs/ephemeral-tokens)
+- System prompt in `useGeminiLive.ts` defines Gigi's personality

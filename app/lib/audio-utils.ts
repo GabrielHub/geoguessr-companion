@@ -9,7 +9,6 @@
 // Constants for audio processing
 export const MIC_SAMPLE_RATE = 16000;
 export const PLAYBACK_SAMPLE_RATE = 24000;
-export const CHUNK_SIZE = 1024;
 
 /**
  * Converts Float32Array audio data to 16-bit PCM Int16Array
@@ -17,9 +16,7 @@ export const CHUNK_SIZE = 1024;
 export function floatTo16BitPCM(float32Array: Float32Array): Int16Array {
   const int16Array = new Int16Array(float32Array.length);
   for (let i = 0; i < float32Array.length; i++) {
-    // Clamp the value between -1 and 1
     const s = Math.max(-1, Math.min(1, float32Array[i]));
-    // Convert to 16-bit integer
     int16Array[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
   }
   return int16Array;
@@ -61,88 +58,24 @@ export function base64ToPCM(base64: string): Int16Array {
 }
 
 /**
- * Creates an AudioWorklet processor script as a Blob URL
- * This processor captures raw PCM audio from the microphone
- */
-export function createMicProcessorURL(): string {
-  const processorCode = `
-    class MicProcessor extends AudioWorkletProcessor {
-      constructor() {
-        super();
-        this.bufferSize = 2048;
-        this.buffer = new Float32Array(this.bufferSize);
-        this.bufferIndex = 0;
-      }
-
-      process(inputs) {
-        const input = inputs[0];
-        if (!input || !input[0]) return true;
-
-        const inputChannel = input[0];
-        
-        for (let i = 0; i < inputChannel.length; i++) {
-          this.buffer[this.bufferIndex++] = inputChannel[i];
-          
-          if (this.bufferIndex >= this.bufferSize) {
-            // Send the buffer to the main thread
-            this.port.postMessage({
-              type: 'audio',
-              data: this.buffer.slice()
-            });
-            this.bufferIndex = 0;
-          }
-        }
-        
-        return true;
-      }
-    }
-
-    registerProcessor('mic-processor', MicProcessor);
-  `;
-
-  const blob = new Blob([processorCode], { type: 'application/javascript' });
-  return URL.createObjectURL(blob);
-}
-
-/**
- * Resamples audio from one sample rate to another using linear interpolation
- */
-export function resample(
-  inputData: Float32Array,
-  inputSampleRate: number,
-  outputSampleRate: number
-): Float32Array {
-  if (inputSampleRate === outputSampleRate) {
-    return inputData;
-  }
-
-  const ratio = inputSampleRate / outputSampleRate;
-  const outputLength = Math.round(inputData.length / ratio);
-  const output = new Float32Array(outputLength);
-
-  for (let i = 0; i < outputLength; i++) {
-    const srcIndex = i * ratio;
-    const srcIndexFloor = Math.floor(srcIndex);
-    const srcIndexCeil = Math.min(srcIndexFloor + 1, inputData.length - 1);
-    const fraction = srcIndex - srcIndexFloor;
-
-    output[i] =
-      inputData[srcIndexFloor] * (1 - fraction) +
-      inputData[srcIndexCeil] * fraction;
-  }
-
-  return output;
-}
-
-/**
- * Audio playback queue for smooth audio output
+ * Improved Audio playback with proper jitter buffering
+ * Uses a ring buffer approach for smoother playback
  */
 export class AudioPlaybackQueue {
   private audioContext: AudioContext | null = null;
-  private queue: Float32Array[] = [];
+  private gainNode: GainNode | null = null;
+  private scheduledEndTime = 0;
   private isPlaying = false;
-  private nextPlayTime = 0;
   private onPlayingChange?: (isPlaying: boolean) => void;
+  
+  // Jitter buffer settings
+  private pendingChunks: Float32Array[] = [];
+  private minBufferMs = 150; // Buffer 150ms before starting playback
+  private maxBufferMs = 500; // Max buffer to prevent too much delay
+  private bufferedDuration = 0;
+  private hasStartedPlaying = false;
+  private playbackCheckInterval: number | null = null;
+  private lastScheduleTime = 0;
 
   constructor(onPlayingChange?: (isPlaying: boolean) => void) {
     this.onPlayingChange = onPlayingChange;
@@ -151,6 +84,9 @@ export class AudioPlaybackQueue {
   async initialize(): Promise<void> {
     if (!this.audioContext) {
       this.audioContext = new AudioContext({ sampleRate: PLAYBACK_SAMPLE_RATE });
+      this.gainNode = this.audioContext.createGain();
+      this.gainNode.gain.value = 1.0;
+      this.gainNode.connect(this.audioContext.destination);
     }
     if (this.audioContext.state === 'suspended') {
       await this.audioContext.resume();
@@ -158,25 +94,43 @@ export class AudioPlaybackQueue {
   }
 
   enqueue(audioData: Float32Array): void {
-    this.queue.push(audioData);
-    if (!this.isPlaying) {
-      this.playNext();
+    if (!this.audioContext || !this.gainNode) return;
+
+    const chunkDuration = (audioData.length / PLAYBACK_SAMPLE_RATE) * 1000;
+    
+    // Drop oldest chunks if buffer is too full (prevents growing delay)
+    while (this.bufferedDuration > this.maxBufferMs && this.pendingChunks.length > 0) {
+      const dropped = this.pendingChunks.shift()!;
+      this.bufferedDuration -= (dropped.length / PLAYBACK_SAMPLE_RATE) * 1000;
+    }
+    
+    this.pendingChunks.push(audioData);
+    this.bufferedDuration += chunkDuration;
+
+    // Start playback once we have enough buffered
+    if (!this.hasStartedPlaying && this.bufferedDuration >= this.minBufferMs) {
+      this.hasStartedPlaying = true;
+      this.flushPendingChunks();
+      this.startPlaybackMonitor();
+    } else if (this.hasStartedPlaying) {
+      // Already playing, schedule immediately
+      this.flushPendingChunks();
     }
   }
 
-  private playNext(): void {
-    if (!this.audioContext || this.queue.length === 0) {
-      this.isPlaying = false;
-      this.onPlayingChange?.(false);
-      return;
-    }
+  private flushPendingChunks(): void {
+    if (!this.audioContext || !this.gainNode) return;
 
-    if (!this.isPlaying) {
-      this.isPlaying = true;
-      this.onPlayingChange?.(true);
+    while (this.pendingChunks.length > 0) {
+      const audioData = this.pendingChunks.shift()!;
+      this.bufferedDuration -= (audioData.length / PLAYBACK_SAMPLE_RATE) * 1000;
+      this.scheduleChunk(audioData);
     }
+  }
 
-    const audioData = this.queue.shift()!;
+  private scheduleChunk(audioData: Float32Array): void {
+    if (!this.audioContext || !this.gainNode) return;
+
     const buffer = this.audioContext.createBuffer(
       1,
       audioData.length,
@@ -186,29 +140,60 @@ export class AudioPlaybackQueue {
 
     const source = this.audioContext.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.audioContext.destination);
+    source.connect(this.gainNode);
 
     const currentTime = this.audioContext.currentTime;
-    const startTime = Math.max(currentTime, this.nextPlayTime);
+    // Schedule with a small lookahead for gapless playback
+    const lookahead = 0.02; // 20ms lookahead
+    const startTime = Math.max(currentTime + lookahead, this.scheduledEndTime);
     
     source.start(startTime);
-    this.nextPlayTime = startTime + buffer.duration;
+    this.scheduledEndTime = startTime + buffer.duration;
+    this.lastScheduleTime = Date.now();
 
-    source.onended = () => {
-      if (this.queue.length > 0) {
-        this.playNext();
-      } else {
+    if (!this.isPlaying) {
+      this.isPlaying = true;
+      this.onPlayingChange?.(true);
+    }
+  }
+
+  private startPlaybackMonitor(): void {
+    if (this.playbackCheckInterval) return;
+
+    this.playbackCheckInterval = window.setInterval(() => {
+      if (!this.audioContext) return;
+
+      const currentTime = this.audioContext.currentTime;
+      const timeSinceLastSchedule = Date.now() - this.lastScheduleTime;
+      
+      // Check if all scheduled audio has finished and no new chunks for a while
+      if (currentTime >= this.scheduledEndTime && 
+          this.pendingChunks.length === 0 &&
+          timeSinceLastSchedule > 200) {
         this.isPlaying = false;
+        this.hasStartedPlaying = false;
         this.onPlayingChange?.(false);
+        
+        if (this.playbackCheckInterval) {
+          clearInterval(this.playbackCheckInterval);
+          this.playbackCheckInterval = null;
+        }
       }
-    };
+    }, 50);
   }
 
   clear(): void {
-    this.queue = [];
+    this.pendingChunks = [];
+    this.bufferedDuration = 0;
+    this.hasStartedPlaying = false;
+    this.scheduledEndTime = 0;
     this.isPlaying = false;
-    this.nextPlayTime = 0;
     this.onPlayingChange?.(false);
+    
+    if (this.playbackCheckInterval) {
+      clearInterval(this.playbackCheckInterval);
+      this.playbackCheckInterval = null;
+    }
   }
 
   close(): void {
@@ -216,7 +201,7 @@ export class AudioPlaybackQueue {
     if (this.audioContext) {
       this.audioContext.close();
       this.audioContext = null;
+      this.gainNode = null;
     }
   }
 }
-

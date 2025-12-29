@@ -6,6 +6,7 @@ export interface UseScreenCaptureReturn {
   isCapturing: boolean;
   isSharing: boolean;
   error: string | null;
+  stream: MediaStream | null;
   previewRef: React.RefObject<HTMLVideoElement | null>;
   startCapture: () => Promise<void>;
   stopCapture: () => void;
@@ -17,6 +18,7 @@ export function useScreenCapture(): UseScreenCaptureReturn {
   const [isSharing, setIsSharing] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -37,7 +39,7 @@ export function useScreenCapture(): UseScreenCaptureReturn {
 
     try {
       // Request screen capture
-      const stream = await navigator.mediaDevices.getDisplayMedia({
+      const capturedStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
           width: { ideal: 1280 },
           height: { ideal: 720 },
@@ -46,28 +48,21 @@ export function useScreenCapture(): UseScreenCaptureReturn {
         audio: false
       });
 
-      streamRef.current = stream;
+      streamRef.current = capturedStream;
+      setStream(capturedStream);
 
       // Create hidden video element for frame extraction
       const video = document.createElement('video');
-      video.srcObject = stream;
+      video.srcObject = capturedStream;
       video.muted = true;
       video.playsInline = true;
       videoRef.current = video;
-
-      // Set preview if ref is available
-      if (previewRef.current) {
-        previewRef.current.srcObject = stream;
-        previewRef.current.muted = true;
-        previewRef.current.playsInline = true;
-        previewRef.current.play().catch(console.error);
-      }
 
       await video.play();
       setIsSharing(true);
 
       // Handle stream ending (user stops sharing via browser UI)
-      stream.getVideoTracks()[0].onended = () => {
+      capturedStream.getVideoTracks()[0].onended = () => {
         stopCapture();
       };
     } catch (e) {
@@ -103,11 +98,7 @@ export function useScreenCapture(): UseScreenCaptureReturn {
       videoRef.current = null;
     }
 
-    // Clear preview
-    if (previewRef.current) {
-      previewRef.current.srcObject = null;
-    }
-
+    setStream(null);
     setIsSharing(false);
     setIsCapturing(false);
   }, []);
@@ -178,6 +169,7 @@ export function useScreenCapture(): UseScreenCaptureReturn {
     isCapturing,
     isSharing,
     error,
+    stream,
     previewRef,
     startCapture,
     stopCapture,

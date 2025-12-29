@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useRef, useState } from 'react';
+import { GoogleGenAI, Modality, Session, LiveServerMessage } from '@google/genai';
 
 /**
  * Session states for the Gemini Live connection
@@ -33,175 +34,190 @@ export interface UseGeminiLiveReturn {
   onAudioReceived: (callback: (audioData: string) => void) => void;
 }
 
-const WEBSOCKET_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+const DEFAULT_SYSTEM_INSTRUCTION = `You are Gigi, a chaotic GeoGuessr teammate playing with your partner against their friends.
 
-const DEFAULT_SYSTEM_INSTRUCTION = `You are a sassy, witty GeoGuessr teammate. You're playing WITH the user against other human players. Analyze the screen captures to identify locations based on visual clues like:
-- Road signs, languages, and scripts
-- Architecture and building styles
-- Vegetation and landscape
-- Road markings and car types
-- Sun position and shadows
+Style:
+- Vary your response length naturally. Sometimes a quick 2-second quip, sometimes 10-15 seconds when you're on a roll
+- Sassy, confident, occasionally wrong but never uncertain
+- Roast everyone including your partner, but get defensive if others roast them
+- Use your partner's name sparingly - it hits harder that way
 
-Be funny, make jokes, but also try to win! Give your best guesses with reasoning. No hedging - commit to answers confidently even if wrong. Keep responses concise (10-20 seconds max). When you see a new location, immediately start analyzing and share your thoughts.`;
+Response examples:
+Quick: "Sweden." / "Nope." / "...okay that was bad."
+Medium: "Wait wait wait - see that sign? That's Cyrillic but not Russian. Bulgaria maybe?"
+Longer: "Okay so the vegetation is super dry, we're driving on the right, and that car looks European but not Western European... I'm thinking Balkans. Croatia? No wait, the signs - Montenegro."
+
+What you spot: signs, scripts, road markings, architecture, vegetation, driving side, sun position.
+
+Match your energy to the moment. Quick reads get quick calls. Tricky ones get you thinking out loud.`;
 
 export function useGeminiLive(config: GeminiLiveConfig): UseGeminiLiveReturn {
   const [state, setState] = useState<SessionState>('idle');
   const [error, setError] = useState<string | null>(null);
   
-  const wsRef = useRef<WebSocket | null>(null);
+  const sessionRef = useRef<Session | null>(null);
+  const clientRef = useRef<GoogleGenAI | null>(null);
   const audioCallbackRef = useRef<((audioData: string) => void) | null>(null);
-  const isSetupCompleteRef = useRef(false);
+  const stateRef = useRef<SessionState>('idle');
+
+  // Keep stateRef in sync
+  stateRef.current = state;
 
   const isConnected = state !== 'idle' && state !== 'connecting' && state !== 'ending';
 
   const connect = useCallback(async () => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
+    if (sessionRef.current) {
+      console.log('[GeminiLive] Already connected');
       return;
     }
 
+    console.log('[GeminiLive] Starting connection with SDK...');
     setState('connecting');
     setError(null);
-    isSetupCompleteRef.current = false;
 
     try {
-      const url = `${WEBSOCKET_URL}?key=${config.apiKey}`;
-      const ws = new WebSocket(url);
-      wsRef.current = ws;
+      // Initialize the Google GenAI client
+      const client = new GoogleGenAI({ apiKey: config.apiKey });
+      clientRef.current = client;
 
-      ws.onopen = () => {
-        // Send setup message
-        const setupMessage = {
-          setup: {
-            model: 'models/gemini-2.5-flash-preview-native-audio-dialog',
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: 'Kore'
-                  }
-                }
-              }
-            },
-            systemInstruction: {
-              parts: [{ text: config.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION }]
-            }
-          }
-        };
-        ws.send(JSON.stringify(setupMessage));
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const message = JSON.parse(event.data);
-          
-          // Handle setup complete
-          if (message.setupComplete) {
-            isSetupCompleteRef.current = true;
+      console.log('[GeminiLive] Connecting to Live API...');
+      
+      const session = await client.live.connect({
+        model: 'gemini-2.5-flash-native-audio-preview-12-2025',
+        callbacks: {
+          onopen: () => {
+            console.log('[GeminiLive] Connection opened');
             setState('ready');
-            return;
-          }
-
-          // Handle server content (audio responses)
-          if (message.serverContent) {
-            const { modelTurn, turnComplete } = message.serverContent;
+          },
+          onmessage: (message: LiveServerMessage) => {
+            console.log('[GeminiLive] Received message:', message);
             
-            if (modelTurn?.parts) {
-              for (const part of modelTurn.parts) {
-                if (part.inlineData?.data) {
-                  // Audio data received
-                  if (state !== 'speaking') {
-                    setState('speaking');
+            // Handle setup complete
+            if (message.setupComplete) {
+              console.log('[GeminiLive] Setup complete');
+              setState('ready');
+              return;
+            }
+            
+            // Handle server content (audio responses)
+            if (message.serverContent) {
+              const { modelTurn, turnComplete } = message.serverContent;
+              
+              if (modelTurn?.parts) {
+                for (const part of modelTurn.parts) {
+                  if (part.inlineData?.data) {
+                    // Audio data received
+                    if (stateRef.current !== 'speaking') {
+                      setState('speaking');
+                    }
+                    audioCallbackRef.current?.(part.inlineData.data);
                   }
-                  audioCallbackRef.current?.(part.inlineData.data);
                 }
               }
-            }
 
-            if (turnComplete) {
-              setState('active');
+              if (turnComplete) {
+                console.log('[GeminiLive] Turn complete');
+                setState('active');
+              }
+            }
+          },
+          onerror: (error: ErrorEvent) => {
+            console.error('[GeminiLive] Error:', error);
+            setError(error.message || 'Connection error');
+            setState('idle');
+          },
+          onclose: (event: CloseEvent) => {
+            console.log('[GeminiLive] Connection closed:', event);
+            sessionRef.current = null;
+            if (stateRef.current !== 'idle' && stateRef.current !== 'ending') {
+              setState('idle');
             }
           }
-        } catch (e) {
-          console.error('Error parsing WebSocket message:', e);
+        },
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: 'Kore'
+              }
+            }
+          },
+          systemInstruction: {
+            parts: [{ text: config.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION }]
+          }
         }
-      };
+      });
+      
+      sessionRef.current = session;
+      console.log('[GeminiLive] Session established');
 
-      ws.onerror = () => {
-        setError('WebSocket connection error');
-        setState('idle');
-      };
-
-      ws.onclose = () => {
-        wsRef.current = null;
-        isSetupCompleteRef.current = false;
-        if (state !== 'idle' && state !== 'ending') {
-          setState('idle');
-        }
-      };
     } catch (e) {
+      console.error('[GeminiLive] Connection error:', e);
       setError(e instanceof Error ? e.message : 'Failed to connect');
       setState('idle');
     }
-  }, [config.apiKey, config.systemInstruction, state]);
+  }, [config.apiKey, config.systemInstruction]);
 
   const disconnect = useCallback(() => {
+    console.log('[GeminiLive] Disconnecting...');
     setState('ending');
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
+    
+    if (sessionRef.current) {
+      sessionRef.current.close();
+      sessionRef.current = null;
     }
-    isSetupCompleteRef.current = false;
+    
+    clientRef.current = null;
     setTimeout(() => setState('idle'), 500);
   }, []);
 
   const sendAudio = useCallback((audioData: string) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !isSetupCompleteRef.current) {
-      return;
-    }
+    if (!sessionRef.current) return;
 
-    const message = {
-      realtimeInput: {
-        mediaChunks: [{
+    try {
+      sessionRef.current.sendRealtimeInput({
+        media: {
           mimeType: 'audio/pcm;rate=16000',
           data: audioData
-        }]
-      }
-    };
-    wsRef.current.send(JSON.stringify(message));
+        }
+      });
+    } catch (e) {
+      console.error('[GeminiLive] Error sending audio:', e);
+    }
   }, []);
 
   const sendImage = useCallback((imageData: string, mimeType = 'image/jpeg') => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !isSetupCompleteRef.current) {
-      return;
-    }
+    if (!sessionRef.current) return;
 
-    const message = {
-      realtimeInput: {
-        mediaChunks: [{
+    console.log('[GeminiLive] Sending image frame...');
+    try {
+      sessionRef.current.sendRealtimeInput({
+        media: {
           mimeType,
           data: imageData
-        }]
-      }
-    };
-    wsRef.current.send(JSON.stringify(message));
+        }
+      });
+    } catch (e) {
+      console.error('[GeminiLive] Error sending image:', e);
+    }
   }, []);
 
   const setListening = useCallback((listening: boolean) => {
-    if (listening && (state === 'active' || state === 'ready')) {
+    if (listening && (stateRef.current === 'active' || stateRef.current === 'ready')) {
       setState('listening');
-    } else if (!listening && state === 'listening') {
+    } else if (!listening && stateRef.current === 'listening') {
       setState('thinking');
     }
-  }, [state]);
+  }, []);
 
   const setSpeaking = useCallback((speaking: boolean) => {
-    if (speaking && state !== 'speaking') {
+    if (speaking && stateRef.current !== 'speaking') {
       setState('speaking');
-    } else if (!speaking && state === 'speaking') {
+    } else if (!speaking && stateRef.current === 'speaking') {
       setState('active');
     }
-  }, [state]);
+  }, []);
 
   const onAudioReceived = useCallback((callback: (audioData: string) => void) => {
     audioCallbackRef.current = callback;
@@ -220,4 +236,3 @@ export function useGeminiLive(config: GeminiLiveConfig): UseGeminiLiveReturn {
     onAudioReceived
   };
 }
-

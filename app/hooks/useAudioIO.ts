@@ -34,6 +34,7 @@ export function useAudioIO(): UseAudioIOReturn {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const playbackQueueRef = useRef<AudioPlaybackQueue | null>(null);
   const levelIntervalRef = useRef<number | null>(null);
+  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
 
   // Initialize playback queue
   useEffect(() => {
@@ -73,21 +74,49 @@ export function useAudioIO(): UseAudioIOReturn {
       analyserRef.current = analyser;
 
       const source = audioContext.createMediaStreamSource(stream);
+      sourceRef.current = source;
       source.connect(analyser);
 
-      // Create processor using ScriptProcessor (more compatible than AudioWorklet)
-      // Note: ScriptProcessor is deprecated but works more reliably across browsers
-      const processor = audioContext.createScriptProcessor(4096, 1, 1);
-      
-      processor.onaudioprocess = (event) => {
-        const inputData = event.inputBuffer.getChannelData(0);
-        const pcm16 = floatTo16BitPCM(inputData);
-        const base64 = pcmToBase64(pcm16);
-        onAudioData(base64);
-      };
+      // Try to use AudioWorklet (modern, better performance)
+      try {
+        await audioContext.audioWorklet.addModule('/audio-processor.js');
+        
+        const workletNode = new AudioWorkletNode(audioContext, 'audio-processor');
+        workletNodeRef.current = workletNode;
 
-      source.connect(processor);
-      processor.connect(audioContext.destination);
+        workletNode.port.onmessage = (event) => {
+          if (event.data.type === 'audioData') {
+            const inputData = event.data.audioBuffer as Float32Array;
+            const pcm16 = floatTo16BitPCM(inputData);
+            const base64 = pcmToBase64(pcm16);
+            onAudioData(base64);
+          }
+        };
+
+        source.connect(workletNode);
+        // Don't connect worklet to destination (we don't want to hear ourselves)
+        
+        console.log('[AudioIO] Using AudioWorklet for mic input');
+      } catch (workletError) {
+        // Fallback to ScriptProcessorNode if AudioWorklet fails
+        console.warn('[AudioIO] AudioWorklet failed, falling back to ScriptProcessor:', workletError);
+        
+        const processor = audioContext.createScriptProcessor(2048, 1, 1);
+        
+        processor.onaudioprocess = (event) => {
+          const inputData = event.inputBuffer.getChannelData(0);
+          const pcm16 = floatTo16BitPCM(new Float32Array(inputData));
+          const base64 = pcmToBase64(pcm16);
+          onAudioData(base64);
+        };
+
+        source.connect(processor);
+        // Connect to destination with zero gain to keep processor alive
+        const silentGain = audioContext.createGain();
+        silentGain.gain.value = 0;
+        processor.connect(silentGain);
+        silentGain.connect(audioContext.destination);
+      }
 
       // Start mic level monitoring
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
@@ -119,6 +148,12 @@ export function useAudioIO(): UseAudioIOReturn {
     if (levelIntervalRef.current) {
       clearInterval(levelIntervalRef.current);
       levelIntervalRef.current = null;
+    }
+
+    // Disconnect source
+    if (sourceRef.current) {
+      sourceRef.current.disconnect();
+      sourceRef.current = null;
     }
 
     // Disconnect worklet
@@ -185,4 +220,3 @@ export function useAudioIO(): UseAudioIOReturn {
     cleanup
   };
 }
-
