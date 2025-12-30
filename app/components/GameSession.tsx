@@ -4,19 +4,21 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useGeminiLive } from '../hooks/useGeminiLive';
 import { useScreenCapture } from '../hooks/useScreenCapture';
 import { useAudioIO } from '../hooks/useAudioIO';
+import { playRandomSound } from '../lib/soundboard';
 import { StatusIndicator } from './StatusIndicator';
 import { ScreenPreview } from './ScreenPreview';
 import { RoundControls } from './RoundControls';
 
 interface GameSessionProps {
   apiKey: string;
+  partnerName?: string;
 }
 
-export function GameSession({ apiKey }: GameSessionProps) {
+export function GameSession({ apiKey, partnerName }: GameSessionProps) {
   const hasStartedRef = useRef(false);
 
   // Initialize hooks
-  const gemini = useGeminiLive({ apiKey });
+  const gemini = useGeminiLive({ apiKey, partnerName });
   const screen = useScreenCapture();
   const audio = useAudioIO();
 
@@ -78,10 +80,23 @@ export function GameSession({ apiKey }: GameSessionProps) {
     gemini.disconnect();
   }, [screen, audio, gemini]);
 
+  // Handle Reconnect (keeps screen share active)
+  const handleReconnect = useCallback(async () => {
+    audio.stopMic();
+    audio.stopPlayback();
+    hasStartedRef.current = false;
+    await gemini.reconnect();
+  }, [audio, gemini]);
+
   // Handle Share Screen
   const handleShareScreen = useCallback(async () => {
     await screen.startCapture();
   }, [screen]);
+
+  // Handle Random Sound (for testing/fun)
+  const handleRandomSound = useCallback(async () => {
+    await playRandomSound();
+  }, []);
 
   return (
     <div className="flex flex-col items-center gap-8 w-full">
@@ -106,6 +121,8 @@ export function GameSession({ apiKey }: GameSessionProps) {
         onStartRound={handleStartRound}
         onEndRound={handleEndRound}
         onShareScreen={handleShareScreen}
+        onReconnect={handleReconnect}
+        onRandomSound={handleRandomSound}
         error={error}
       />
 

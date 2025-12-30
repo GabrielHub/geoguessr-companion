@@ -1,6 +1,6 @@
 'use client';
 
-import { Play, Square, Monitor, Loader2 } from 'lucide-react';
+import { Play, Square, Monitor, Loader2, RefreshCw, Volume2 } from 'lucide-react';
 import type { SessionState } from '../hooks/useGeminiLive';
 
 interface RoundControlsProps {
@@ -9,6 +9,8 @@ interface RoundControlsProps {
   onStartRound: () => void;
   onEndRound: () => void;
   onShareScreen: () => void;
+  onReconnect: () => void;
+  onRandomSound: () => void;
   error?: string | null;
 }
 
@@ -18,6 +20,8 @@ export function RoundControls({
   onStartRound,
   onEndRound,
   onShareScreen,
+  onReconnect,
+  onRandomSound,
   error
 }: RoundControlsProps) {
   const isIdle = state === 'idle';
@@ -103,6 +107,40 @@ export function RoundControls({
           >
             <Square className="w-5 h-5" />
             End Round
+          </button>
+        )}
+
+        {/* Reconnect Button (when active and sharing) */}
+        {isActive && isSharing && (
+          <button
+            onClick={onReconnect}
+            className="
+              flex items-center justify-center gap-2 px-4 py-4
+              bg-amber-100 hover:bg-amber-200 active:bg-amber-300
+              dark:bg-amber-900/30 dark:hover:bg-amber-900/50 dark:active:bg-amber-900/70
+              text-amber-700 dark:text-amber-400 font-semibold rounded-xl
+              transition-colors border border-amber-300 dark:border-amber-700
+            "
+            title="Reconnect if AI becomes unresponsive"
+          >
+            <RefreshCw className="w-5 h-5" />
+          </button>
+        )}
+
+        {/* Random Sound Button (always visible when active) */}
+        {(isReady || isActive) && (
+          <button
+            onClick={onRandomSound}
+            className="
+              flex items-center justify-center gap-2 px-4 py-4
+              bg-purple-100 hover:bg-purple-200 active:bg-purple-300
+              dark:bg-purple-900/30 dark:hover:bg-purple-900/50 dark:active:bg-purple-900/70
+              text-purple-700 dark:text-purple-400 font-semibold rounded-xl
+              transition-colors border border-purple-300 dark:border-purple-700
+            "
+            title="Play a random sound effect"
+          >
+            <Volume2 className="w-5 h-5" />
           </button>
         )}
 

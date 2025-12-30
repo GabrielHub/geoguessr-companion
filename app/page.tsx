@@ -1,20 +1,25 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { MapPin, Settings, X, Key, AlertCircle } from 'lucide-react';
+import { MapPin, Settings, X, Key, AlertCircle, User } from 'lucide-react';
 import { GameSession } from './components/GameSession';
 
 export default function Home() {
   const [apiKey, setApiKey] = useState<string>('');
+  const [partnerName, setPartnerName] = useState<string>('');
   const [showSettings, setShowSettings] = useState(false);
   const [isKeySet, setIsKeySet] = useState(false);
 
-  // Load API key from localStorage on mount
+  // Load API key and partner name from localStorage on mount
   useEffect(() => {
     const savedKey = localStorage.getItem('gemini_api_key');
+    const savedName = localStorage.getItem('partner_name');
     if (savedKey) {
       setApiKey(savedKey);
       setIsKeySet(true);
+    }
+    if (savedName) {
+      setPartnerName(savedName);
     }
   }, []);
 
@@ -27,18 +32,24 @@ export default function Home() {
     }
   }, [apiKey]);
 
-  const handleSaveKey = () => {
+  const handleSaveSettings = () => {
     if (apiKey.trim()) {
       localStorage.setItem('gemini_api_key', apiKey.trim());
       setIsKeySet(true);
-      setShowSettings(false);
     }
+    localStorage.setItem('partner_name', partnerName.trim());
+    setShowSettings(false);
   };
 
   const handleClearKey = () => {
     localStorage.removeItem('gemini_api_key');
     setApiKey('');
     setIsKeySet(false);
+  };
+
+  const handleClearName = () => {
+    localStorage.removeItem('partner_name');
+    setPartnerName('');
   };
 
   return (
@@ -88,7 +99,7 @@ export default function Home() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-8">
         {isKeySet ? (
-          <GameSession apiKey={apiKey} />
+          <GameSession apiKey={apiKey} partnerName={partnerName} />
         ) : (
           <div className="flex flex-col items-center gap-6 text-center max-w-md animate-fade-in">
             <div className="flex items-center justify-center w-20 h-20 rounded-2xl bg-amber-100 dark:bg-amber-900/30">
@@ -139,13 +150,52 @@ export default function Home() {
             </div>
 
             {/* Modal Content */}
-            <div className="px-6 py-6 space-y-4">
+            <div className="px-6 py-6 space-y-6">
+              {/* Partner Name Section */}
+              <div>
+                <label
+                  htmlFor="partnerName"
+                  className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <User className="w-4 h-4" />
+                    Your Name
+                  </span>
+                </label>
+                <input
+                  id="partnerName"
+                  type="text"
+                  value={partnerName}
+                  onChange={(e) => setPartnerName(e.target.value)}
+                  placeholder="What should Gigi call you?"
+                  className="
+                    w-full px-4 py-3 rounded-xl
+                    bg-zinc-100 dark:bg-zinc-800
+                    border border-zinc-200 dark:border-zinc-700
+                    text-zinc-900 dark:text-zinc-100
+                    placeholder-zinc-400 dark:placeholder-zinc-500
+                    focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent
+                    transition-all
+                  "
+                />
+                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  Gigi will use this name and may come up with fun nicknames for you
+                </p>
+              </div>
+
+              {/* Divider */}
+              <div className="border-t border-zinc-200 dark:border-zinc-700" />
+
+              {/* API Key Section */}
               <div>
                 <label
                   htmlFor="apiKey"
                   className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2"
                 >
-                  Gemini API Key
+                  <span className="flex items-center gap-2">
+                    <Key className="w-4 h-4" />
+                    Gemini API Key
+                  </span>
                 </label>
                 <input
                   id="apiKey"
@@ -179,19 +229,34 @@ export default function Home() {
 
             {/* Modal Footer */}
             <div className="flex gap-3 px-6 py-4 border-t border-zinc-200 dark:border-zinc-800">
-              {isKeySet && (
-                <button
-                  onClick={handleClearKey}
-                  className="
-                    px-4 py-2.5 rounded-xl
-                    text-red-600 dark:text-red-400
-                    hover:bg-red-50 dark:hover:bg-red-900/20
-                    font-medium transition-colors
-                  "
-                >
-                  Clear Key
-                </button>
-              )}
+              <div className="flex gap-2">
+                {isKeySet && (
+                  <button
+                    onClick={handleClearKey}
+                    className="
+                      px-3 py-2 rounded-xl text-xs
+                      text-red-600 dark:text-red-400
+                      hover:bg-red-50 dark:hover:bg-red-900/20
+                      font-medium transition-colors
+                    "
+                  >
+                    Clear Key
+                  </button>
+                )}
+                {partnerName && (
+                  <button
+                    onClick={handleClearName}
+                    className="
+                      px-3 py-2 rounded-xl text-xs
+                      text-zinc-500 dark:text-zinc-400
+                      hover:bg-zinc-100 dark:hover:bg-zinc-800
+                      font-medium transition-colors
+                    "
+                  >
+                    Clear Name
+                  </button>
+                )}
+              </div>
               <div className="flex-1" />
               <button
                 onClick={() => setShowSettings(false)}
@@ -205,7 +270,7 @@ export default function Home() {
                 Cancel
               </button>
               <button
-                onClick={handleSaveKey}
+                onClick={handleSaveSettings}
                 disabled={!apiKey.trim()}
                 className="
                   px-6 py-2.5 rounded-xl
