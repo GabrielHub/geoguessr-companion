@@ -123,8 +123,8 @@ export function useScreenCapture(): UseScreenCaptureReturn {
     const captureFrame = () => {
       if (!video || video.readyState < 2) return;
 
-      // Use a reasonable resolution for the API (not too large)
-      const maxWidth = 1024;
+      // Use smaller resolution for faster API responses
+      const maxWidth = 768;
       const scale = Math.min(1, maxWidth / video.videoWidth);
       canvas.width = video.videoWidth * scale;
       canvas.height = video.videoHeight * scale;
@@ -135,8 +135,8 @@ export function useScreenCapture(): UseScreenCaptureReturn {
       // Draw video frame to canvas
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      // Convert to JPEG base64 (without the data URL prefix)
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      // Convert to JPEG base64 - lower quality = faster transmission
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
       const base64 = dataUrl.split(',')[1];
       
       if (base64) {
